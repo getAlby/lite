@@ -5,6 +5,8 @@ import { nwc } from "npm:@getalby/sdk";
 import { logger } from "../src/logger.ts";
 import { BASE_URL } from "./constants.ts";
 import { DB } from "./db/db.ts";
+import { sha256Hex } from "./utils.ts";
+import { getLnurlMetadata } from "./well-known/lnurlp.ts";
 
 export function createLnurlApp(db: DB) {
   const hono = new Hono();
@@ -15,7 +17,9 @@ export function createLnurlApp(db: DB) {
       const amount = c.req.query("amount");
       const comment = c.req.query("comment") || "";
       const payerData = c.req.query("payerdata") ? JSON.parse(c.req.query("payerdata") || "") : null;
-      const nostr = c.req.query("nostr") ? decodeURIComponent(c.req.query("nostr") || "") : null;
+      // c.req.query() already URL-decodes; decoding again would alter (or throw on) a "%"
+      // inside the signed zap request and break the description hash.
+      const nostr = c.req.query("nostr") || null;
 
       logger.debug("LNURLp callback", { username, amount, comment, payer_data: payerData, nostr });
 
@@ -32,7 +36,12 @@ export function createLnurlApp(db: DB) {
         zapRequest = JSON.parse(nostr)
       }
 
-      const description = zapRequest ? zapRequest.content : comment;
+      // LUD-06: the invoice must commit to sha256(metadata), where metadata is the exact
+      // string from the payRequest response (LUD-18: metadata + payerdata as sent).
+      // NIP-57: for zaps, to sha256(zap request JSON) as received.
+      // The comment travels in the NWC metadata below, not in the invoice.
+      const description = nostr ?? getLnurlMetadata(username) + (c.req.query("payerdata") || "");
+      const description_hash = await sha256Hex(description);
 
       const user = await db.findUser(username);
 
@@ -43,6 +52,7 @@ export function createLnurlApp(db: DB) {
       const transaction = await nwcClient.makeInvoice({
         amount: Math.floor(+amount / 1000) * 1000,
         description,
+        description_hash,
         metadata: {
           comment: comment || undefined,
           // TODO: payer_data can be improved using nostr worker

@@ -6,6 +6,7 @@ import { NOSTR_NIP57_PRIVATE_KEY } from "../constants.ts";
 import { decrypt } from "../db/aesgcm.ts";
 import { DB } from "../db/db.ts";
 import { logger } from "../logger.ts";
+import { sha256Hex } from "../utils.ts";
 
 export class NWCPool {
   private readonly _db: DB;
@@ -57,8 +58,15 @@ export class NWCPool {
       return;
     }
 
+    // NIP-57: the receipt's description must be the exact zap request string the invoice
+    // committed to. Use the raw string the wallet stored, if it matches the invoice hash.
+    const zapRequest = transaction.description && transaction.description_hash &&
+        await sha256Hex(transaction.description) === transaction.description_hash
+      ? transaction.description
+      : JSON.stringify(requestEvent);
+
     const zapReceipt = makeZapReceipt({
-      zapRequest: JSON.stringify(requestEvent),
+      zapRequest,
       preimage: transaction.preimage,
       bolt11: transaction.invoice,
       paidAt: new Date(transaction.settled_at * 1000)
