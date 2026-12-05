@@ -5,6 +5,12 @@ import { nwc } from "npm:@getalby/sdk";
 import { logger } from "../src/logger.ts";
 import { BASE_URL } from "./constants.ts";
 import { DB } from "./db/db.ts";
+import { getLnurlMetadata } from "./well-known/lnurlp.ts";
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export function createLnurlApp(db: DB) {
   const hono = new Hono();
@@ -32,7 +38,12 @@ export function createLnurlApp(db: DB) {
         zapRequest = JSON.parse(nostr)
       }
 
-      const description = zapRequest ? zapRequest.content : comment;
+      // LUD-06: the invoice must commit to sha256(metadata), where metadata is the exact
+      // string from the payRequest response (LUD-18: metadata + payerdata as sent).
+      // NIP-57: for zaps, to sha256(zap request JSON) as received.
+      // The comment travels in the NWC metadata below, not in the invoice.
+      const description = nostr ?? getLnurlMetadata(username) + (c.req.query("payerdata") || "");
+      const description_hash = await sha256Hex(description);
 
       const user = await db.findUser(username);
 
@@ -43,6 +54,7 @@ export function createLnurlApp(db: DB) {
       const transaction = await nwcClient.makeInvoice({
         amount: Math.floor(+amount / 1000) * 1000,
         description,
+        description_hash,
         metadata: {
           comment: comment || undefined,
           // TODO: payer_data can be improved using nostr worker
