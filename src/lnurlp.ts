@@ -5,12 +5,8 @@ import { nwc } from "npm:@getalby/sdk";
 import { logger } from "../src/logger.ts";
 import { BASE_URL } from "./constants.ts";
 import { DB } from "./db/db.ts";
+import { sha256Hex } from "./utils.ts";
 import { getLnurlMetadata } from "./well-known/lnurlp.ts";
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 export function createLnurlApp(db: DB) {
   const hono = new Hono();
@@ -21,7 +17,9 @@ export function createLnurlApp(db: DB) {
       const amount = c.req.query("amount");
       const comment = c.req.query("comment") || "";
       const payerData = c.req.query("payerdata") ? JSON.parse(c.req.query("payerdata") || "") : null;
-      const nostr = c.req.query("nostr") ? decodeURIComponent(c.req.query("nostr") || "") : null;
+      // c.req.query() already URL-decodes; decoding again would alter (or throw on) a "%"
+      // inside the signed zap request and break the description hash.
+      const nostr = c.req.query("nostr") || null;
 
       logger.debug("LNURLp callback", { username, amount, comment, payer_data: payerData, nostr });
 
